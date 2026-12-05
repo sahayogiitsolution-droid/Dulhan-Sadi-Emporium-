@@ -101,6 +101,106 @@ export default defineConfig(() => {
           }
         },
       },
+      // Local dev & AI Studio preview server for /api/sync (mirrors Cloudflare Pages Function /functions/api/sync.js)
+      {
+        name: 'cloudflare-sync-dev-endpoint',
+        configureServer(server) {
+          const syncFilePath = path.resolve(__dirname, 'dev-dist', 'erp-cloud-sync.json');
+          server.middlewares.use('/api/sync', (req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+            if (req.method === 'OPTIONS') {
+              res.statusCode = 204;
+              res.end();
+              return;
+            }
+
+            if (req.method === 'GET') {
+              try {
+                if (fs.existsSync(syncFilePath)) {
+                  const raw = fs.readFileSync(syncFilePath, 'utf-8');
+                  const parsed = JSON.parse(raw);
+                  res.statusCode = 200;
+                  res.end(
+                    JSON.stringify({
+                      ok: true,
+                      engine: 'Cloudflare-Sync',
+                      version: parsed.version || 1,
+                      updatedAt: parsed.updatedAt || null,
+                      deviceId: parsed.deviceId || null,
+                      state: parsed.state || null,
+                    })
+                  );
+                  return;
+                }
+              } catch {
+                // ignore read error
+              }
+              res.statusCode = 200;
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  engine: 'Cloudflare-Sync',
+                  version: 0,
+                  updatedAt: null,
+                  state: null,
+                })
+              );
+              return;
+            }
+
+            if (req.method === 'POST') {
+              let bodyStr = '';
+              req.on('data', (chunk) => {
+                bodyStr += chunk;
+              });
+              req.on('end', () => {
+                try {
+                  const parsed = JSON.parse(bodyStr || '{}');
+                  if (!parsed.state) {
+                    res.statusCode = 400;
+                    res.end(JSON.stringify({ ok: false, error: 'Missing state' }));
+                    return;
+                  }
+                  const dir = path.dirname(syncFilePath);
+                  if (!fs.existsSync(dir)) {
+                    fs.mkdirSync(dir, { recursive: true });
+                  }
+                  const payload = {
+                    version: Number(parsed.version) || Date.now(),
+                    updatedAt: new Date().toISOString(),
+                    deviceId: parsed.deviceId || 'dev',
+                    state: parsed.state,
+                  };
+                  fs.writeFileSync(syncFilePath, JSON.stringify(payload));
+                  res.statusCode = 200;
+                  res.end(
+                    JSON.stringify({
+                      ok: true,
+                      engine: 'Cloudflare-Sync',
+                      version: payload.version,
+                      updatedAt: payload.updatedAt,
+                    })
+                  );
+                } catch (e) {
+                  res.statusCode = 500;
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: e instanceof Error ? e.message : 'Write failed',
+                    })
+                  );
+                }
+              });
+              return;
+            }
+
+            res.statusCode = 405;
+            res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+          });
+        },
+      },
     ],
     resolve: {
       alias: {

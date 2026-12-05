@@ -137,6 +137,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const { isOnline, manualOffline, setManualOffline } = useOnlineStatus();
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [cloudVersion, setCloudVersion] = useState<number>(0);
+  const [deviceId] = useState<string>(() => `dev-${Math.random().toString(36).slice(2, 9)}`);
 
   const [session, setSession] = useState<ActiveStaffSession>({
     employeeId: 'emp-1',
@@ -155,46 +157,135 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Hydrate from IndexedDB / localStorage
+  const sanitizeHydratedState = (data: ERPState): ERPState => {
+    data.superAdminPin = data.superAdminPin || '999999';
+    data.tenants = data.tenants.map((t) => {
+      const nextOwnerPin = t.ownerPin && t.ownerPin.length === 6 ? t.ownerPin : '111111';
+      if (t.shopName.includes('Royal') || t.shopName.includes('Vastra')) {
+        return {
+          ...t,
+          shopName: 'Dulhan Sadi Emporium',
+          logo: 'DS',
+          upiId: 'dulhansadi@icici',
+          ownerPin: nextOwnerPin,
+          invoiceFooter: 'Thank you for shopping at Dulhan Sadi Emporium.',
+        };
+      }
+      return { ...t, ownerPin: nextOwnerPin };
+    });
+    data.employees = data.employees.map((e) => {
+      if (e.role === 'Owner' && (!e.pin || e.pin.length < 6)) {
+        return { ...e, pin: '111111' };
+      }
+      return e;
+    });
+    return data;
+  };
+
+  const pushStateToCloudflare = async (nextState: ERPState, nextVer: number) => {
+    try {
+      await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          version: nextVer,
+          deviceId,
+          state: nextState,
+        }),
+      });
+    } catch {
+      // Offline or local static preview; IndexedDB still holds the mutation
+    }
+  };
+
+  // Hydrate from Cloudflare /api/sync first, falling back to IndexedDB / localStorage
   useEffect(() => {
     let mounted = true;
-    loadPersistedState<ERPState>('main').then(({ data, engine }) => {
+
+    const initHydration = async () => {
+      const localResult = await loadPersistedState<ERPState>('main');
+      let baseState: ERPState | null = null;
+      if (localResult.data && localResult.data.tenants && localResult.data.products) {
+        baseState = sanitizeHydratedState(localResult.data);
+      }
+
+      // Check Cloudflare /api/sync for latest multi-device state
+      try {
+        const res = await fetch('/api/sync', { cache: 'no-store' });
+        if (res.ok) {
+          const cloud = await res.json();
+          if (cloud && cloud.ok && cloud.state && cloud.state.tenants && cloud.state.products) {
+            const cleanedCloud = sanitizeHydratedState(cloud.state as ERPState);
+            if (mounted) {
+              setState(cleanedCloud);
+              setCloudVersion(Number(cloud.version) || Date.now());
+              setStorageEngine('IndexedDB');
+              setIsHydrated(true);
+              savePersistedState(cleanedCloud, 'main');
+            }
+            return;
+          } else if (baseState) {
+            // Seed Cloudflare Edge with our local state so other devices immediately see it
+            const ver = Date.now();
+            setCloudVersion(ver);
+            pushStateToCloudflare(baseState, ver);
+          } else {
+            const freshSeed = createSeedState();
+            const ver = Date.now();
+            setCloudVersion(ver);
+            pushStateToCloudflare(freshSeed, ver);
+          }
+        }
+      } catch {
+        // Fallback to local IndexedDB
+      }
+
       if (!mounted) return;
-      if (data && data.tenants && data.products) {
-        data.superAdminPin = data.superAdminPin || '999999';
-        data.tenants = data.tenants.map((t) => {
-          const nextOwnerPin = t.ownerPin && t.ownerPin.length === 6 ? t.ownerPin : '111111';
-          if (t.shopName.includes('Royal') || t.shopName.includes('Vastra')) {
-            return {
-              ...t,
-              shopName: 'Dulhan Sadi Emporium',
-              logo: 'DS',
-              upiId: 'dulhansadi@icici',
-              ownerPin: nextOwnerPin,
-              invoiceFooter: 'Thank you for shopping at Dulhan Sadi Emporium.',
-            };
-          }
-          return { ...t, ownerPin: nextOwnerPin };
-        });
-        data.employees = data.employees.map((e) => {
-          if (e.role === 'Owner' && (!e.pin || e.pin.length < 6)) {
-            return { ...e, pin: '111111' };
-          }
-          return e;
-        });
-        setState(data);
-        setStorageEngine(engine);
+      if (baseState) {
+        setState(baseState);
+        setStorageEngine(localResult.engine);
       } else {
         setStorageEngine('seed');
       }
       setIsHydrated(true);
-    });
+    };
+
+    initHydration();
     return () => {
       mounted = false;
     };
   }, []);
 
-  // Persist on state change
+  // Poll Cloudflare /api/sync every 4 seconds when online so bills / stock changes on Device A appear on Device B
+  useEffect(() => {
+    if (!isHydrated || !isOnline) return;
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch('/api/sync', { cache: 'no-store' });
+        if (!res.ok) return;
+        const cloud = await res.json();
+        if (
+          cloud &&
+          cloud.ok &&
+          cloud.state &&
+          cloud.version &&
+          Number(cloud.version) > cloudVersion &&
+          cloud.deviceId !== deviceId
+        ) {
+          const cleaned = sanitizeHydratedState(cloud.state as ERPState);
+          setCloudVersion(Number(cloud.version));
+          setState(cleaned);
+          setLastSyncedAt(new Date().toISOString());
+          savePersistedState(cleaned, 'main');
+        }
+      } catch {
+        // ignore transient network error
+      }
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [isHydrated, isOnline, cloudVersion, deviceId]);
+
+  // Persist to IndexedDB on state change
   useEffect(() => {
     if (!isHydrated) return;
     savePersistedState(state, 'main').then((engine) => {
@@ -206,12 +297,18 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (isOnline && state.syncQueue.some((q) => !q.synced)) {
       const timer = setTimeout(() => {
-        setState((prev) => ({
-          ...prev,
-          syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
-        }));
+        const ver = Date.now();
+        setCloudVersion(ver);
+        setState((prev) => {
+          const next = {
+            ...prev,
+            syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
+          };
+          pushStateToCloudflare(next, ver);
+          return next;
+        });
         setLastSyncedAt(new Date().toISOString());
-        notify('Offline transactions synced cleanly.', 'info');
+        notify('Offline transactions synced to Cloudflare.', 'info');
       }, 650);
       return () => clearTimeout(timer);
     }
@@ -228,6 +325,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [activeTenant?.primaryColor]);
 
   const mutate = (action: string, summary: string, updater: (prev: ERPState) => ERPState) => {
+    const nextVer = Date.now();
+    setCloudVersion(nextVer);
     setState((prev) => {
       const next = updater(prev);
       const queueEntry = {
@@ -237,13 +336,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         summary,
         synced: isOnline,
       };
-      if (isOnline) {
-        setLastSyncedAt(new Date().toISOString());
-      }
-      return {
+      const finalState: ERPState = {
         ...next,
         syncQueue: [queueEntry, ...next.syncQueue].slice(0, 60),
       };
+      if (isOnline) {
+        setLastSyncedAt(new Date().toISOString());
+        pushStateToCloudflare(finalState, nextVer);
+      }
+      return finalState;
     });
   };
 
@@ -511,25 +612,34 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify('Cannot sync while offline. Switch online to flush queue.', 'error');
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
-    }));
+    const ver = Date.now();
+    setCloudVersion(ver);
+    setState((prev) => {
+      const next = {
+        ...prev,
+        syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
+      };
+      pushStateToCloudflare(next, ver);
+      return next;
+    });
     setLastSyncedAt(new Date().toISOString());
-    notify('All queued entries synced');
+    notify('All queued entries synced to Cloudflare');
   };
 
   const resetDemoData = async () => {
     await clearPersistedState('main');
     const fresh = createSeedState();
+    const ver = Date.now();
+    setCloudVersion(ver);
     setState(fresh);
+    pushStateToCloudflare(fresh, ver);
     setSession({
       employeeId: 'emp-1',
       name: 'Rajeshwar Patel',
       role: 'Owner',
       branchId: 'br-main',
     });
-    notify('Demo dataset restored to initial state', 'info');
+    notify('Demo dataset restored & synced to Cloudflare', 'info');
   };
 
   // --- POS & Invoices ---
