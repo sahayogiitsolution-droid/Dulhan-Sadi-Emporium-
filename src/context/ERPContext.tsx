@@ -138,7 +138,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [cloudVersion, setCloudVersion] = useState<number>(0);
+  const cloudVersionRef = React.useRef<number>(0);
+  const latestStateRef = React.useRef<ERPState>(state);
   const [deviceId] = useState<string>(() => `dev-${Math.random().toString(36).slice(2, 9)}`);
+
+  useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
 
   const [session, setSession] = useState<ActiveStaffSession>({
     employeeId: 'emp-1',
@@ -156,6 +162,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  const getUrlShopId = (): string | null => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('shop') || params.get('tenant') || null;
+    } catch {
+      return null;
+    }
+  };
 
   const sanitizeHydratedState = (data: ERPState): ERPState => {
     data.superAdminPin = data.superAdminPin || '999999';
@@ -179,12 +194,18 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return e;
     });
+
+    // If URL specifies ?shop=<tenantId>, lock this browser session to that tenant shop
+    const urlShopId = getUrlShopId();
+    if (urlShopId && data.tenants.some((t) => t.id === urlShopId)) {
+      data.activeTenantId = urlShopId;
+    }
     return data;
   };
 
-  const pushStateToCloudflare = async (nextState: ERPState, nextVer: number) => {
+  const pushStateToCloudflare = async (nextState: ERPState, nextVer: number): Promise<boolean> => {
     try {
-      await fetch('/api/sync', {
+      const res = await fetch('/api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -193,9 +214,46 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           state: nextState,
         }),
       });
+      if (res.ok) {
+        cloudVersionRef.current = nextVer;
+        setCloudVersion(nextVer);
+        setLastSyncedAt(new Date().toISOString());
+        return true;
+      }
     } catch {
       // Offline or local static preview; IndexedDB still holds the mutation
     }
+    return false;
+  };
+
+  const pullStateFromCloudflare = async (forceApply = false): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/sync?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return false;
+      const cloud = await res.json();
+      if (
+        cloud &&
+        cloud.ok &&
+        cloud.state &&
+        cloud.state.tenants &&
+        cloud.state.products &&
+        (forceApply ||
+          (Number(cloud.version) > cloudVersionRef.current && cloud.deviceId !== deviceId))
+      ) {
+        const cleaned = sanitizeHydratedState(cloud.state as ERPState);
+        const ver = Number(cloud.version) || Date.now();
+        cloudVersionRef.current = ver;
+        setCloudVersion(ver);
+        latestStateRef.current = cleaned;
+        setState(cleaned);
+        setLastSyncedAt(new Date().toISOString());
+        savePersistedState(cleaned, 'main');
+        return true;
+      }
+    } catch {
+      // ignore transient error
+    }
+    return false;
   };
 
   // Hydrate from Cloudflare /api/sync first, falling back to IndexedDB / localStorage
@@ -211,14 +269,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Check Cloudflare /api/sync for latest multi-device state
       try {
-        const res = await fetch('/api/sync', { cache: 'no-store' });
+        const res = await fetch(`/api/sync?t=${Date.now()}`, { cache: 'no-store' });
         if (res.ok) {
           const cloud = await res.json();
           if (cloud && cloud.ok && cloud.state && cloud.state.tenants && cloud.state.products) {
             const cleanedCloud = sanitizeHydratedState(cloud.state as ERPState);
+            const ver = Number(cloud.version) || Date.now();
             if (mounted) {
+              cloudVersionRef.current = ver;
+              setCloudVersion(ver);
+              latestStateRef.current = cleanedCloud;
               setState(cleanedCloud);
-              setCloudVersion(Number(cloud.version) || Date.now());
               setStorageEngine('IndexedDB');
               setIsHydrated(true);
               savePersistedState(cleanedCloud, 'main');
@@ -227,13 +288,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } else if (baseState) {
             // Seed Cloudflare Edge with our local state so other devices immediately see it
             const ver = Date.now();
+            cloudVersionRef.current = ver;
             setCloudVersion(ver);
-            pushStateToCloudflare(baseState, ver);
+            await pushStateToCloudflare(baseState, ver);
           } else {
             const freshSeed = createSeedState();
             const ver = Date.now();
+            cloudVersionRef.current = ver;
             setCloudVersion(ver);
-            pushStateToCloudflare(freshSeed, ver);
+            await pushStateToCloudflare(freshSeed, ver);
           }
         }
       } catch {
@@ -242,6 +305,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!mounted) return;
       if (baseState) {
+        latestStateRef.current = baseState;
         setState(baseState);
         setStorageEngine(localResult.engine);
       } else {
@@ -256,34 +320,27 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Poll Cloudflare /api/sync every 4 seconds when online so bills / stock changes on Device A appear on Device B
+  // Poll Cloudflare /api/sync every 2.5 seconds AND on window focus/visibilitychange
   useEffect(() => {
     if (!isHydrated || !isOnline) return;
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch('/api/sync', { cache: 'no-store' });
-        if (!res.ok) return;
-        const cloud = await res.json();
-        if (
-          cloud &&
-          cloud.ok &&
-          cloud.state &&
-          cloud.version &&
-          Number(cloud.version) > cloudVersion &&
-          cloud.deviceId !== deviceId
-        ) {
-          const cleaned = sanitizeHydratedState(cloud.state as ERPState);
-          setCloudVersion(Number(cloud.version));
-          setState(cleaned);
-          setLastSyncedAt(new Date().toISOString());
-          savePersistedState(cleaned, 'main');
-        }
-      } catch {
-        // ignore transient network error
+    const interval = setInterval(() => {
+      pullStateFromCloudflare(false);
+    }, 2500);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        pullStateFromCloudflare(false);
       }
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [isHydrated, isOnline, cloudVersion, deviceId]);
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [isHydrated, isOnline]);
 
   // Persist to IndexedDB on state change
   useEffect(() => {
@@ -298,15 +355,16 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (isOnline && state.syncQueue.some((q) => !q.synced)) {
       const timer = setTimeout(() => {
         const ver = Date.now();
+        cloudVersionRef.current = ver;
         setCloudVersion(ver);
-        setState((prev) => {
-          const next = {
-            ...prev,
-            syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
-          };
-          pushStateToCloudflare(next, ver);
-          return next;
-        });
+        const current = latestStateRef.current;
+        const next: ERPState = {
+          ...current,
+          syncQueue: current.syncQueue.map((q) => ({ ...q, synced: true })),
+        };
+        latestStateRef.current = next;
+        setState(next);
+        pushStateToCloudflare(next, ver);
         setLastSyncedAt(new Date().toISOString());
         notify('Offline transactions synced to Cloudflare.', 'info');
       }, 650);
@@ -326,26 +384,30 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const mutate = (action: string, summary: string, updater: (prev: ERPState) => ERPState) => {
     const nextVer = Date.now();
+    cloudVersionRef.current = nextVer;
     setCloudVersion(nextVer);
-    setState((prev) => {
-      const next = updater(prev);
-      const queueEntry = {
-        id: uid('sync'),
-        timestamp: new Date().toISOString(),
-        action,
-        summary,
-        synced: isOnline,
-      };
-      const finalState: ERPState = {
-        ...next,
-        syncQueue: [queueEntry, ...next.syncQueue].slice(0, 60),
-      };
-      if (isOnline) {
-        setLastSyncedAt(new Date().toISOString());
-        pushStateToCloudflare(finalState, nextVer);
-      }
-      return finalState;
-    });
+
+    const base = latestStateRef.current;
+    const updated = updater(base);
+    const queueEntry = {
+      id: uid('sync'),
+      timestamp: new Date().toISOString(),
+      action,
+      summary,
+      synced: isOnline,
+    };
+    const finalState: ERPState = {
+      ...updated,
+      syncQueue: [queueEntry, ...updated.syncQueue].slice(0, 60),
+    };
+
+    latestStateRef.current = finalState;
+    setState(finalState);
+
+    if (isOnline) {
+      setLastSyncedAt(new Date().toISOString());
+      pushStateToCloudflare(finalState, nextVer);
+    }
   };
 
   const DEFAULT_MODULES: import('../types/erp').TenantModuleToggles = {
@@ -518,9 +580,140 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const switchTenant = (tenantId: string) => {
     const found = state.tenants.find((t) => t.id === tenantId);
-    if (!found) return;
-    setState((prev) => ({ ...prev, activeTenantId: tenantId }));
-    notify(`Workspace switched to ${found.shopName}`, 'info');
+    if (!found || tenantId === state.activeTenantId) return;
+
+    mutate('TENANT_SWITCH', `Switched active shop to ${found.shopName}`, (prev) => {
+      const currentId = prev.activeTenantId;
+      const workspaces: Record<string, Partial<ERPState>> =
+        ((prev as unknown as { tenantWorkspaces?: Record<string, Partial<ERPState>> })
+          .tenantWorkspaces || {});
+
+      // Save current shop's operational records into its workspace slot
+      const savedCurrentSlot: Partial<ERPState> = {
+        branches: prev.branches,
+        employees: prev.employees,
+        attendance: prev.attendance,
+        payroll: prev.payroll,
+        products: prev.products,
+        variants: prev.variants,
+        fabricRolls: prev.fabricRolls,
+        combos: prev.combos,
+        sizeCharts: prev.sizeCharts,
+        collections: prev.collections,
+        customers: prev.customers,
+        suppliers: prev.suppliers,
+        invoices: prev.invoices,
+        creditNotes: prev.creditNotes,
+        alterations: prev.alterations,
+        purchaseGRNs: prev.purchaseGRNs,
+        stockTransfers: prev.stockTransfers,
+        stockAudits: prev.stockAudits,
+        campaigns: prev.campaigns,
+        jobWorkOrders: prev.jobWorkOrders,
+      };
+
+      const updatedWorkspaces = {
+        ...workspaces,
+        [currentId]: savedCurrentSlot,
+      };
+
+      const targetSlot = updatedWorkspaces[tenantId];
+      const targetTenant = prev.tenants.find((t) => t.id === tenantId) || found;
+
+      // If target shop already has an isolated workspace slot, load it; otherwise initialize a clean starter workspace for that shop
+      const nextWorkspaceData: Partial<ERPState> = targetSlot || {
+        branches: [
+          {
+            id: `br-${tenantId}`,
+            name: `${targetTenant.shopName} Main Showroom`,
+            code: targetTenant.logo || 'SHP-01',
+            type: 'store',
+            address: targetTenant.address,
+          },
+        ],
+        employees: [
+          {
+            id: `emp-owner-${tenantId}`,
+            empCode: 'EMP-001',
+            name: targetTenant.ownerName || 'Shop Owner',
+            phone: targetTenant.phone,
+            email: targetTenant.ownerEmail,
+            role: 'Owner',
+            branchId: `br-${tenantId}`,
+            joiningDate: '2025-01-01',
+            shiftStart: '10:00',
+            shiftEnd: '21:00',
+            pin: targetTenant.ownerPin || '111111',
+            baseSalary: 0,
+            commissionPercent: 0,
+            monthlyTarget: 500000,
+            advanceBalance: 0,
+            bankOrUpi: targetTenant.upiId,
+            idProof: 'PAN Verified',
+            active: true,
+          },
+          {
+            id: `emp-cashier-${tenantId}`,
+            empCode: 'EMP-002',
+            name: 'Counter Cashier',
+            phone: targetTenant.phone,
+            email: '',
+            role: 'Cashier',
+            branchId: `br-${tenantId}`,
+            joiningDate: '2025-01-01',
+            shiftStart: '10:00',
+            shiftEnd: '21:00',
+            pin: '3333',
+            baseSalary: 16000,
+            commissionPercent: 1,
+            monthlyTarget: 200000,
+            advanceBalance: 0,
+            bankOrUpi: '',
+            idProof: 'Aadhaar Verified',
+            active: true,
+          },
+        ],
+        attendance: [],
+        payroll: [],
+        products: prev.products.slice(0, 4),
+        variants: prev.variants.slice(0, 8),
+        fabricRolls: prev.fabricRolls.slice(0, 2),
+        combos: [],
+        sizeCharts: prev.sizeCharts,
+        collections: prev.collections,
+        customers: [],
+        suppliers: [],
+        invoices: [],
+        creditNotes: [],
+        alterations: [],
+        purchaseGRNs: [],
+        stockTransfers: [],
+        stockAudits: [],
+        campaigns: [],
+        jobWorkOrders: [],
+      };
+
+      return {
+        ...prev,
+        ...nextWorkspaceData,
+        activeTenantId: tenantId,
+        tenantWorkspaces: {
+          ...updatedWorkspaces,
+          [tenantId]: nextWorkspaceData,
+        },
+      } as ERPState;
+    });
+
+    // Update URL query parameter cleanly so refreshing stays on this shop
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('shop', tenantId);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore URL update error
+    }
+
+    notify(`Switched to isolated database workspace for ${found.shopName}`, 'info');
   };
 
   const updateTenantConfig = (patch: Partial<TenantConfig>) => {
@@ -607,23 +800,29 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const syncNow = () => {
+  const syncNow = async () => {
     if (!isOnline) {
       notify('Cannot sync while offline. Switch online to flush queue.', 'error');
       return;
     }
+    const pulled = await pullStateFromCloudflare(false);
+    if (pulled) {
+      notify('Pulled latest sales & stock from Cloudflare', 'success');
+      return;
+    }
     const ver = Date.now();
+    cloudVersionRef.current = ver;
     setCloudVersion(ver);
-    setState((prev) => {
-      const next = {
-        ...prev,
-        syncQueue: prev.syncQueue.map((q) => ({ ...q, synced: true })),
-      };
-      pushStateToCloudflare(next, ver);
-      return next;
-    });
+    const current = latestStateRef.current;
+    const next: ERPState = {
+      ...current,
+      syncQueue: current.syncQueue.map((q) => ({ ...q, synced: true })),
+    };
+    latestStateRef.current = next;
+    setState(next);
+    await pushStateToCloudflare(next, ver);
     setLastSyncedAt(new Date().toISOString());
-    notify('All queued entries synced to Cloudflare');
+    notify('All POS bills & stock synced to Cloudflare', 'success');
   };
 
   const resetDemoData = async () => {

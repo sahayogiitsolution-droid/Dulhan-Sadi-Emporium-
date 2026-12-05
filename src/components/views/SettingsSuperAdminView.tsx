@@ -4,11 +4,13 @@ import {
   Bell,
   Building2,
   CheckCircle2,
+  Copy,
   Download,
   Globe,
   Image as ImageIcon,
   KeyRound,
   Layers,
+  Link2,
   Lock,
   PauseCircle,
   Plus,
@@ -695,6 +697,20 @@ export const SettingsSuperAdminView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
+                            const origin = window.location.origin;
+                            const clientUrl = `${origin}/?shop=${t.id}`;
+                            navigator.clipboard?.writeText(clientUrl);
+                            notify(`Copied isolated link for ${t.shopName}: ${clientUrl}`, 'success');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 cursor-pointer"
+                          title="Copy isolated Storefront + ERP link for this Client Shop"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Shop Link</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
                             setSelectedModuleTenantId(t.id);
                             switchTenant(t.id);
                             setTab('modules');
@@ -726,6 +742,22 @@ export const SettingsSuperAdminView: React.FC = () => {
                           </button>
                         )}
                       </div>
+                    </div>
+
+                    {/* Dedicated Client URL Strip */}
+                    <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Link2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span className="font-semibold text-emerald-950 shrink-0">
+                          Dedicated Client &amp; Customer Link:
+                        </span>
+                        <code className="font-mono text-[11px] text-emerald-800 truncate">
+                          {`${window.location.origin}/?shop=${t.id}`}
+                        </code>
+                      </div>
+                      <span className="text-[11px] text-emerald-700">
+                        100% Isolated Stock, Bills &amp; PINs in Same D1 Database
+                      </span>
                     </div>
 
                     {/* Row 2: Client Account Status Control (ACTIVE / HOLD / SUSPEND / TRIAL) */}

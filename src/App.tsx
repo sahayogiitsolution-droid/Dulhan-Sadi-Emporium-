@@ -69,6 +69,7 @@ const ERPShell: React.FC = () => {
     isAuthenticated,
     logoutERP,
     isModuleEnabled,
+    syncNow,
   } = useERP();
 
   const [activeTab, setActiveTab] = useState<NavTab>('storefront');
@@ -393,6 +394,16 @@ const ERPShell: React.FC = () => {
 
             {isAuthenticated ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => syncNow()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                  title="Force instant multi-device Cloudflare sync"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sync</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setManualOffline(!manualOffline)}

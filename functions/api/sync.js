@@ -3,7 +3,7 @@
 // Supports:
 //   1. Cloudflare D1 SQL Database (if bound as `env.DB` or `env.ERP_DB`)
 //   2. Cloudflare KV Namespace (if bound as `env.ERP_KV` or `env.KV`)
-//   3. Cloudflare Edge Isolate Memory + Cache API (Zero-config automatic fallback so sync works immediately on deploy!)
+//   3. Cloudflare Edge Cache API (`caches.default`) + Isolate Memory (Zero-config persistent edge storage across isolates!)
 
 let edgeMemoryStore = {
   version: 0,
@@ -11,6 +11,8 @@ let edgeMemoryStore = {
   deviceId: null,
   stateJson: null,
 };
+
+const EDGE_CACHE_KEY = 'https://vastraloom-erp-internal.local/api/sync-state-v1';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -32,6 +34,36 @@ async function ensureD1Table(db) {
       )`
     )
     .run();
+}
+
+async function readFromEdgeCache() {
+  try {
+    if (typeof caches !== 'undefined' && caches.default) {
+      const cachedRes = await caches.default.match(new Request(EDGE_CACHE_KEY));
+      if (cachedRes) {
+        return await cachedRes.json();
+      }
+    }
+  } catch {
+    // ignore cache error
+  }
+  return null;
+}
+
+async function writeToEdgeCache(payloadObj) {
+  try {
+    if (typeof caches !== 'undefined' && caches.default) {
+      const cacheRes = new Response(JSON.stringify(payloadObj), {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=31536000',
+        },
+      });
+      await caches.default.put(new Request(EDGE_CACHE_KEY), cacheRes);
+    }
+  } catch {
+    // ignore cache error
+  }
 }
 
 export async function onRequestOptions() {
@@ -88,7 +120,27 @@ export async function onRequestGet(context) {
       }
     }
 
-    // 3. Zero-Config Edge Memory Store (works immediately without manual binding)
+    // 3. Check Cloudflare Edge Cache API (`caches.default`) shared across edge isolates
+    const edgeCached = await readFromEdgeCache();
+    if (
+      edgeCached &&
+      edgeCached.state &&
+      (!edgeMemoryStore.version || Number(edgeCached.version) >= Number(edgeMemoryStore.version))
+    ) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          engine: 'Cloudflare-Edge-Cache',
+          version: Number(edgeCached.version) || 1,
+          updatedAt: edgeCached.updatedAt,
+          deviceId: edgeCached.deviceId,
+          state: edgeCached.state,
+        }),
+        { status: 200, headers: JSON_HEADERS }
+      );
+    }
+
+    // 4. Fallback to Isolate Memory Store
     if (edgeMemoryStore.stateJson) {
       return new Response(
         JSON.stringify({
@@ -106,7 +158,7 @@ export async function onRequestGet(context) {
     return new Response(
       JSON.stringify({
         ok: true,
-        engine: d1 ? 'Cloudflare-D1' : kv ? 'Cloudflare-KV' : 'Cloudflare-Edge',
+        engine: d1 ? 'Cloudflare-D1' : kv ? 'Cloudflare-KV' : 'Cloudflare-Edge-Cache',
         version: 0,
         updatedAt: null,
         state: null,
@@ -143,13 +195,20 @@ export async function onRequestPost(context) {
     const deviceId = String(body.deviceId || 'unknown-device');
     const stateJson = JSON.stringify(body.state);
 
-    // Always update in-memory Edge isolate cache for ultra-fast reads
+    // Always update both in-memory Edge isolate store AND Cloudflare Edge Cache API
     edgeMemoryStore = {
       version,
       updatedAt,
       deviceId,
       stateJson,
     };
+
+    await writeToEdgeCache({
+      version,
+      updatedAt,
+      deviceId,
+      state: body.state,
+    });
 
     // 1. Persist to Cloudflare D1 if bound
     if (d1 && typeof d1.prepare === 'function') {
@@ -201,11 +260,11 @@ export async function onRequestPost(context) {
       );
     }
 
-    // 3. Zero-Config Edge Memory Store
+    // 3. Zero-Config Cloudflare Edge Cache Store
     return new Response(
       JSON.stringify({
         ok: true,
-        engine: 'Cloudflare-Edge',
+        engine: 'Cloudflare-Edge-Cache',
         version,
         updatedAt,
       }),
