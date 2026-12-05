@@ -12,7 +12,7 @@ interface CustomerStorefrontViewProps {
 }
 
 export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({ onNavigate }) => {
-  const { state, activeTenant, completeInvoice, addProductWithVariants, updateTenantConfig, updateProductImage, notify } = useERP();
+  const { state, activeTenant, isAuthenticated, completeInvoice, addProductWithVariants, updateTenantConfig, updateProductImage, notify } = useERP();
 
   const storefrontCfg = activeTenant.storefrontConfig || {
     heroTitle: 'Customer Online E-Commerce Catalog & AR Virtual Try-On',
@@ -217,67 +217,123 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({ 
 
   return (
     <div className="space-y-6">
-      {/* Domain & Storefront Header */}
-      <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 shadow-xl flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full bg-indigo-500/30 border border-indigo-400/30 px-3 py-1 text-xs font-medium text-indigo-200">
-            <Globe className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
-            <span>Custom Domain Connected: {activeTenant.shopName.toLowerCase().replace(/\s+/g, '')}.in</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            {storefrontCfg.heroTitle}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-            {storefrontCfg.heroSubtitle}
-          </p>
+      {/* Professional Showroom Board / Shop Banner for Dulhan Sadi Emporium */}
+      <div className="relative rounded-3xl overflow-hidden shadow-2xl bg-slate-950 border-2 border-amber-500/50 text-white p-6 sm:p-12 min-h-[380px] sm:min-h-[440px] flex flex-col justify-between">
+        <div className="absolute inset-0 z-0">
+          <img
+            src={
+              storefrontCfg.bannerImageUrl ||
+              'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&q=80&w=1400'
+            }
+            alt="Dulhan Sadi Emporium Showroom Board"
+            className="w-full h-full object-cover filter brightness-75 contrast-110 transform scale-105"
+            referrerPolicy="no-referrer"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/60 to-slate-950/30" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowCustomizerModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-4 py-3 text-sm font-semibold text-white transition shadow-lg cursor-pointer"
-          >
-            <Sliders className="w-4 h-4 text-indigo-400" />
-            <span>Customize Portal &amp; Offers</span>
-          </button>
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/30 border border-amber-400/50 px-4 py-1.5 text-xs font-bold text-amber-200 backdrop-blur-md shadow-lg">
+            <Sparkles className="w-4 h-4 text-amber-400 animate-spin" />
+            <span>EXCLUSIVE BRIDAL SHOWROOM · SURAT</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/90 px-3 py-1 text-xs font-bold text-white shadow-md">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Verified Store</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCheckoutStep('cart');
+                setIsCartOpen(true);
+              }}
+              className="relative inline-flex items-center gap-2 rounded-full bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 text-xs font-bold text-white transition shadow-lg cursor-pointer"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              <span>Bag ({cart.reduce((s, i) => s + i.qty, 0)})</span>
+            </button>
+          </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={() => setShowImageManagerModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-4 py-3 text-sm font-semibold text-white transition shadow-lg cursor-pointer"
-          >
-            <Camera className="w-4 h-4 text-emerald-400" />
-            <span>Manage Product Images</span>
-          </button>
+        <div className="relative z-10 max-w-3xl mt-8 space-y-3">
+          <div className="inline-block rounded-md bg-amber-600/90 text-amber-100 font-mono text-[11px] px-3 py-1 font-semibold uppercase tracking-widest shadow-md">
+            बुटीक एवं शो रूम
+          </div>
+          <h1 className="text-4xl sm:text-6xl font-serif font-extrabold tracking-tight text-white leading-tight drop-shadow-md">
+            {activeTenant.shopName}
+            <span className="block text-2xl sm:text-3xl font-normal text-amber-300 mt-1 font-sans">
+              दुल्हन साड़ी इम्पोरियम
+            </span>
+          </h1>
+          <p className="text-sm sm:text-base text-slate-200 max-w-xl font-light leading-relaxed">
+            {storefrontCfg.heroSubtitle ||
+              'Exquisite bridal lehengas, heavy zari silk sarees, and royal wedding collections crafted for your most cherished celebrations.'}
+          </p>
 
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-3 text-sm font-semibold text-white transition shadow-lg cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>+ Add Item</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCheckoutStep('cart');
-              setIsCartOpen(true);
-            }}
-            className="relative inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-5 py-3 text-sm font-semibold text-white transition shadow-lg cursor-pointer"
-          >
-            <ShoppingCart className="w-5 h-5" />
-            <span>Cart ({cart.reduce((s, i) => s + i.qty, 0)})</span>
-            {cart.length > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-slate-950">
-                {cart.reduce((s, i) => s + i.qty, 0)}
-              </span>
-            )}
-          </button>
+          <div className="pt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById('catalog-grid');
+                el?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="inline-flex items-center gap-2 rounded-2xl bg-amber-600 hover:bg-amber-500 px-6 py-3.5 text-xs font-bold text-white shadow-xl transition cursor-pointer"
+            >
+              <span>Explore Bridal Collection</span>
+            </button>
+            <a
+              href="https://wa.me/919825044120?text=Namaste,%20I%20want%20to%20enquire%20about%20Bridal%20Sarees%20at%20Dulhan%20Sadi%20Emporium"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-6 py-3.5 text-xs font-bold text-white shadow-xl transition cursor-pointer"
+            >
+              <span>WhatsApp Store Enquiry</span>
+            </a>
+          </div>
         </div>
       </div>
+
+      {/* Owner & Merchant Management Toolbar — ONLY visible when authenticated into ERP */}
+      {isAuthenticated && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
+            <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>
+              Active Showroom Management:{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {activeTenant.shopName} (दुल्हन साड़ी इम्पोरियम)
+              </strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCustomizerModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 transition cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-indigo-500" />
+              <span>Customize Portal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImageManagerModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 transition cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Product Images</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-semibold text-white transition cursor-pointer shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ Add Item</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Festival Banner Announcement */}
       {storefrontCfg.bannerAnnouncement && (

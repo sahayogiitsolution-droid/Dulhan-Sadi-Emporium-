@@ -192,7 +192,25 @@ export const HRPayrollView: React.FC = () => {
                       <p className="text-slate-800">
                         {emp.shiftStart} – {emp.shiftEnd}
                       </p>
-                      <p className="text-[11px] text-slate-500">PIN: {emp.pin}</p>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5">
+                          {emp.role === 'Owner' ? '6-Digit PIN:' : '4-Digit PIN:'} {emp.pin}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextPin =
+                              emp.role === 'Owner'
+                                ? String(Math.floor(100000 + Math.random() * 900000))
+                                : String(Math.floor(1000 + Math.random() * 9000));
+                            updateEmployee(emp.id, { pin: nextPin });
+                          }}
+                          className="text-[10px] font-sans font-semibold text-slate-600 hover:text-indigo-600 underline cursor-pointer"
+                          title="Generate new random PIN"
+                        >
+                          Reset PIN
+                        </button>
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900">
                       {formatINR(emp.baseSalary)}
@@ -222,9 +240,9 @@ export const HRPayrollView: React.FC = () => {
                             setModalActiveTab('basic');
                             setEditingEmp(emp);
                           }}
-                          className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
+                          className="text-xs font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer"
                         >
-                          Edit
+                          Edit / Set PIN
                         </button>
                         <button
                           type="button"
@@ -697,17 +715,20 @@ export const HRPayrollView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">4-Digit Staff PIN</label>
+                  <label className="block text-slate-600 mb-1">
+                    {editingEmp.role === 'Owner' ? '6-Digit Owner PIN' : '4-Digit Staff PIN'}
+                  </label>
                   <input
                     type="text"
-                    maxLength={4}
+                    maxLength={editingEmp.role === 'Owner' ? 6 : 4}
                     value={editingEmp.pin || ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const maxLen = editingEmp.role === 'Owner' ? 6 : 4;
                       setEditingEmp({
                         ...editingEmp,
-                        pin: e.target.value.replace(/[^0-9]/g, '').slice(0, 4),
-                      })
-                    }
+                        pin: e.target.value.replace(/[^0-9]/g, '').slice(0, maxLen),
+                      });
+                    }}
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
                   />
                 </div>

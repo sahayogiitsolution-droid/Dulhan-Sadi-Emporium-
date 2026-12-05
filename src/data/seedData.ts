@@ -85,6 +85,7 @@ export function createSeedState(): ERPState {
 
   return {
     activeTenantId: 'tenant-1',
+    superAdminPin: '999999',
     tenants: [
       {
         id: 'tenant-1',
@@ -107,6 +108,7 @@ export function createSeedState(): ERPState {
         invoiceTerms: '1. Exchange within 7 days with intact tag & invoice. 2. Cut fabric lengths are non-returnable. 3. Subject to Surat jurisdiction.',
         ownerName: 'Rajeshwar Patel',
         ownerEmail: 'rajesh@royalvastra.in',
+        ownerPin: '111111',
         plan: 'Enterprise Yearly',
         billingCycle: 'Yearly',
         monthlyPrice: 2499,
@@ -114,8 +116,9 @@ export function createSeedState(): ERPState {
         renewalDate: '2027-03-31',
         activeBranchesCount: 3,
         storefrontConfig: {
-          heroTitle: 'Customer Online E-Commerce Catalog & AR Virtual Try-On',
-          heroSubtitle: 'Experience Lenskart-style Virtual Try-On for suits, coat-pants, and garments before buying online!',
+          heroTitle: 'Dulhan Sadi Emporium · दुल्हन साड़ी इम्पोरियम',
+          heroSubtitle: 'Exquisite bridal lehengas, heavy zari silk sarees, and royal wedding collections crafted for your most cherished celebrations.',
+          bannerImageUrl: 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&q=80&w=1400',
           accentTheme: 'indigo',
           bannerAnnouncement: 'Diwali & Wedding Mahotsav Live! Use coupon code FESTIVE10 at checkout for 10% flat discount.',
           perProductOffers: {
@@ -145,6 +148,7 @@ export function createSeedState(): ERPState {
         invoiceTerms: '1. Dry clean recommended for pure silk & zari weaves. 2. Exchange within 10 days against credit note.',
         ownerName: 'Mahendra Singhania',
         ownerEmail: 'mahendra@kashisilk.in',
+        ownerPin: '111111',
         plan: 'Growth Monthly',
         billingCycle: 'Monthly',
         monthlyPrice: 1499,
@@ -180,6 +184,7 @@ export function createSeedState(): ERPState {
         invoiceTerms: '1. Alterations complimentary within 14 days. 2. Credit notes valid for 6 months.',
         ownerName: 'Ananya Deshmukh',
         ownerEmail: 'ananya@urbanloom.in',
+        ownerPin: '111111',
         plan: 'Starter Monthly',
         billingCycle: 'Monthly',
         monthlyPrice: 999,
@@ -212,7 +217,7 @@ export function createSeedState(): ERPState {
         joiningDate: '2021-04-01',
         shiftStart: '10:00',
         shiftEnd: '21:00',
-        pin: '1111',
+        pin: '111111',
         baseSalary: 65000,
         commissionPercent: 0,
         monthlyTarget: 500000,

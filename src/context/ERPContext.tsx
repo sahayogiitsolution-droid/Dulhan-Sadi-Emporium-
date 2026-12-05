@@ -51,13 +51,21 @@ interface ERPContextValue {
   lastSyncedAt: string | null;
   toast: { message: string; type: 'success' | 'info' | 'error' } | null;
   notify: (message: string, type?: 'success' | 'info' | 'error') => void;
+  isAuthenticated: boolean;
+  logoutERP: () => void;
   hasPermission: (perm: PermissionKey) => boolean;
-  switchSessionByPin: (pin: string) => { ok: boolean; error?: string };
+  isModuleEnabled: (moduleKey: import('../types/erp').ERPModuleKey) => boolean;
+  toggleTenantModule: (tenantId: string, moduleKey: import('../types/erp').ERPModuleKey) => void;
+  setAllTenantModules: (tenantId: string, enabled: boolean) => void;
+  switchSessionByPin: (pin: string) => { ok: boolean; error?: string; role?: ActiveSessionRole };
   switchRoleDirect: (role: ActiveSessionRole) => void;
   switchTenant: (tenantId: string) => void;
   updateTenantConfig: (patch: Partial<TenantConfig>) => void;
   addTenant: (tenant: TenantConfig) => void;
   updateTenantById: (id: string, patch: Partial<TenantConfig>) => void;
+  deleteTenantById: (id: string) => void;
+  resetOwnerPinByTenant: (tenantId: string, newPin: string) => void;
+  updateSuperAdminPin: (newPin: string) => void;
   toggleRolePermission: (role: EmployeeRole, perm: PermissionKey) => void;
   syncNow: () => void;
   resetDemoData: () => Promise<void>;
@@ -128,6 +136,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const { isOnline, manualOffline, setManualOffline } = useOnlineStatus();
 
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
   const [session, setSession] = useState<ActiveStaffSession>({
     employeeId: 'emp-1',
     name: 'Rajeshwar Patel',
@@ -151,6 +161,27 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadPersistedState<ERPState>('main').then(({ data, engine }) => {
       if (!mounted) return;
       if (data && data.tenants && data.products) {
+        data.superAdminPin = data.superAdminPin || '999999';
+        data.tenants = data.tenants.map((t) => {
+          const nextOwnerPin = t.ownerPin && t.ownerPin.length === 6 ? t.ownerPin : '111111';
+          if (t.shopName.includes('Royal') || t.shopName.includes('Vastra')) {
+            return {
+              ...t,
+              shopName: 'Dulhan Sadi Emporium',
+              logo: 'DS',
+              upiId: 'dulhansadi@icici',
+              ownerPin: nextOwnerPin,
+              invoiceFooter: 'Thank you for shopping at Dulhan Sadi Emporium.',
+            };
+          }
+          return { ...t, ownerPin: nextOwnerPin };
+        });
+        data.employees = data.employees.map((e) => {
+          if (e.role === 'Owner' && (!e.pin || e.pin.length < 6)) {
+            return { ...e, pin: '111111' };
+          }
+          return e;
+        });
         setState(data);
         setStorageEngine(engine);
       } else {
@@ -216,6 +247,70 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const DEFAULT_MODULES: import('../types/erp').TenantModuleToggles = {
+    dashboard: true,
+    storefront: true,
+    pos: true,
+    inventory: true,
+    'purchase-grn': true,
+    alterations: true,
+    customers: true,
+    hr: true,
+    reports: true,
+    collections: true,
+  };
+
+  const isModuleEnabled = (moduleKey: import('../types/erp').ERPModuleKey): boolean => {
+    if (session.role === 'Super Admin') return true;
+    const mods = activeTenant.enabledModules || DEFAULT_MODULES;
+    return mods[moduleKey] !== false;
+  };
+
+  const toggleTenantModule = (
+    tenantId: string,
+    moduleKey: import('../types/erp').ERPModuleKey
+  ) => {
+    mutate('MODULE_TOGGLE', `Toggled module ${moduleKey} for tenant ${tenantId}`, (prev) => ({
+      ...prev,
+      tenants: prev.tenants.map((t) => {
+        if (t.id !== tenantId) return t;
+        const current = t.enabledModules || { ...DEFAULT_MODULES };
+        const nextVal = current[moduleKey] === false ? true : false;
+        return {
+          ...t,
+          enabledModules: {
+            ...DEFAULT_MODULES,
+            ...current,
+            [moduleKey]: nextVal,
+          },
+        };
+      }),
+    }));
+    notify(`Updated module "${moduleKey}" access`);
+  };
+
+  const setAllTenantModules = (tenantId: string, enabled: boolean) => {
+    const nextMap: import('../types/erp').TenantModuleToggles = {
+      dashboard: enabled,
+      storefront: enabled,
+      pos: enabled,
+      inventory: enabled,
+      'purchase-grn': enabled,
+      alterations: enabled,
+      customers: enabled,
+      hr: enabled,
+      reports: enabled,
+      collections: enabled,
+    };
+    mutate('MODULE_BULK', `Set all modules=${enabled} for tenant ${tenantId}`, (prev) => ({
+      ...prev,
+      tenants: prev.tenants.map((t) =>
+        t.id === tenantId ? { ...t, enabledModules: nextMap } : t
+      ),
+    }));
+    notify(enabled ? 'All ERP modules enabled for shop' : 'All ERP modules turned off for shop');
+  };
+
   const hasPermission = (perm: PermissionKey): boolean => {
     if (session.role === 'Super Admin') {
       return true;
@@ -225,19 +320,86 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return allowed.includes(perm);
   };
 
-  const switchSessionByPin = (pin: string): { ok: boolean; error?: string } => {
-    const emp = state.employees.find((e) => e.pin === pin && e.active);
-    if (!emp) {
-      return { ok: false, error: 'Invalid or inactive 4-digit Staff PIN' };
+  const logoutERP = () => {
+    setIsAuthenticated(false);
+    notify('ERP Locked · Switched to Public Customer Storefront', 'info');
+  };
+
+  const switchSessionByPin = (pin: string): { ok: boolean; error?: string; role?: ActiveSessionRole } => {
+    // 6-digit PIN: Super Admin or Shop Owner
+    if (pin.length === 6) {
+      const saPin = state.superAdminPin || '999999';
+      if (pin === saPin) {
+        setSession({
+          employeeId: null,
+          name: 'SaaS Super Admin',
+          role: 'Super Admin',
+          branchId: state.branches[0]?.id || 'br-main',
+        });
+        setIsAuthenticated(true);
+        notify('Signed in as SaaS Super Admin (6-Digit PIN)', 'success');
+        return { ok: true, role: 'Super Admin' };
+      }
+
+      // Check if tenant is on hold or suspended before allowing Owner login
+      if (activeTenant.status === 'suspended' || activeTenant.status === 'hold') {
+        const label = activeTenant.status === 'hold' ? 'ON HOLD' : 'SUSPENDED';
+        return {
+          ok: false,
+          error: `Shop ERP is currently ${label} by Super Admin (${
+            activeTenant.statusReason || 'Contact SaaS Admin for billing/activation'
+          })`,
+        };
+      }
+
+      const ownerEmp = state.employees.find((e) => e.role === 'Owner' && e.pin === pin && e.active);
+      const tenantOwnerPin = activeTenant.ownerPin || '111111';
+      if (ownerEmp || pin === tenantOwnerPin) {
+        const matchedOwner = ownerEmp || state.employees.find((e) => e.role === 'Owner') || {
+          id: 'emp-1',
+          name: activeTenant.ownerName || 'Shop Owner',
+          role: 'Owner' as const,
+          branchId: state.branches[0]?.id || 'br-main',
+        };
+        setSession({
+          employeeId: matchedOwner.id,
+          name: matchedOwner.name,
+          role: 'Owner',
+          branchId: matchedOwner.branchId,
+        });
+        setIsAuthenticated(true);
+        notify(`Signed in as Owner: ${matchedOwner.name} (6-Digit PIN)`, 'success');
+        return { ok: true, role: 'Owner' };
+      }
+
+      return { ok: false, error: 'Invalid 6-digit Owner or Super Admin PIN' };
     }
-    setSession({
-      employeeId: emp.id,
-      name: emp.name,
-      role: emp.role,
-      branchId: emp.branchId,
-    });
-    notify(`Signed in as ${emp.name} (${emp.role})`, 'success');
-    return { ok: true };
+
+    // 4-digit PIN: Staff Members (Cashier, Store Manager, Salesman, Tailor, Stock Manager)
+    if (pin.length === 4) {
+      if (activeTenant.status === 'suspended' || activeTenant.status === 'hold') {
+        const label = activeTenant.status === 'hold' ? 'ON HOLD' : 'SUSPENDED';
+        return {
+          ok: false,
+          error: `Shop ERP is currently ${label} by Super Admin. Please contact your Shop Owner.`,
+        };
+      }
+      const emp = state.employees.find((e) => e.role !== 'Owner' && e.pin === pin && e.active);
+      if (!emp) {
+        return { ok: false, error: 'Invalid 4-digit Staff PIN (Owner requires 6-digit PIN)' };
+      }
+      setSession({
+        employeeId: emp.id,
+        name: emp.name,
+        role: emp.role,
+        branchId: emp.branchId,
+      });
+      setIsAuthenticated(true);
+      notify(`Signed in as ${emp.name} (${emp.role})`, 'success');
+      return { ok: true, role: emp.role };
+    }
+
+    return { ok: false, error: 'Enter 4-digit Staff PIN or 6-digit Owner PIN' };
   };
 
   const switchRoleDirect = (role: ActiveSessionRole) => {
@@ -282,6 +444,51 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tenants: prev.tenants.map((t) => (t.id === id ? { ...t, ...patch } : t)),
     }));
     notify('Tenant subscription updated');
+  };
+
+  const deleteTenantById = (id: string) => {
+    if (state.tenants.length <= 1) {
+      notify('Cannot delete the only remaining tenant shop', 'error');
+      return;
+    }
+    mutate('TENANT_DELETE', `Removed tenant ${id}`, (prev) => {
+      const remaining = prev.tenants.filter((t) => t.id !== id);
+      const nextActive =
+        prev.activeTenantId === id ? remaining[0]?.id || prev.activeTenantId : prev.activeTenantId;
+      return {
+        ...prev,
+        activeTenantId: nextActive,
+        tenants: remaining,
+      };
+    });
+    notify('Tenant shop removed from platform', 'info');
+  };
+
+  const resetOwnerPinByTenant = (tenantId: string, newPin: string) => {
+    const cleaned = newPin.replace(/[^0-9]/g, '').slice(0, 6);
+    if (cleaned.length !== 6) {
+      notify('Owner PIN must be exactly 6 digits', 'error');
+      return;
+    }
+    mutate('OWNER_PIN_RESET', `Reset 6-digit Owner PIN for tenant ${tenantId}`, (prev) => ({
+      ...prev,
+      tenants: prev.tenants.map((t) => (t.id === tenantId ? { ...t, ownerPin: cleaned } : t)),
+      employees: prev.employees.map((e) => (e.role === 'Owner' ? { ...e, pin: cleaned } : e)),
+    }));
+    notify(`Owner 6-Digit PIN updated to ${cleaned}`);
+  };
+
+  const updateSuperAdminPin = (newPin: string) => {
+    const cleaned = newPin.replace(/[^0-9]/g, '').slice(0, 6);
+    if (cleaned.length !== 6) {
+      notify('Super Admin PIN must be exactly 6 digits', 'error');
+      return;
+    }
+    mutate('SUPERADMIN_PIN_RESET', 'Updated Super Admin 6-digit PIN', (prev) => ({
+      ...prev,
+      superAdminPin: cleaned,
+    }));
+    notify(`Super Admin 6-Digit PIN updated to ${cleaned}`);
   };
 
   const toggleRolePermission = (role: EmployeeRole, perm: PermissionKey) => {
@@ -949,13 +1156,21 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastSyncedAt,
         toast,
         notify,
+        isAuthenticated,
+        logoutERP,
         hasPermission,
+        isModuleEnabled,
+        toggleTenantModule,
+        setAllTenantModules,
         switchSessionByPin,
         switchRoleDirect,
         switchTenant,
         updateTenantConfig,
         addTenant,
         updateTenantById,
+        deleteTenantById,
+        resetOwnerPinByTenant,
+        updateSuperAdminPin,
         toggleRolePermission,
         syncNow,
         resetDemoData,

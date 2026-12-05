@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeftRight,
   Barcode,
+  Camera,
   ClipboardCheck,
   PackagePlus,
   Plus,
@@ -18,6 +19,7 @@ import {
   uid,
 } from '../../utils/format';
 import { BarcodeLabelStudioModal } from './BarcodeLabelStudioModal';
+import { MobileCameraScannerModal } from '../shared/MobileCameraScannerModal';
 import { PurchaseGRN, PurchaseGRNItem, StockAuditItem } from '../../types/erp';
 
 type InventoryTab =
@@ -47,11 +49,13 @@ export const DualInventoryView: React.FC = () => {
   const canViewCost = hasPermission('view_cost_margin');
   const [activeTab, setActiveTab] = useState<InventoryTab>('readymade');
   const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [scannerTarget, setScannerTarget] = useState<'readymade' | 'fabric' | 'audit' | null>(null);
 
   // Readymade Article Modal State
   const [showAddReadymade, setShowAddReadymade] = useState(false);
   const [rmName, setRmName] = useState('');
   const [rmSku, setRmSku] = useState('RM-KURT-510');
+  const [rmCustomBarcode, setRmCustomBarcode] = useState('');
   const [rmHsn, setRmHsn] = useState('6204');
   const [rmCost, setRmCost] = useState(650);
   const [rmPrice, setRmPrice] = useState(1195);
@@ -63,6 +67,7 @@ export const DualInventoryView: React.FC = () => {
   // Fabric Roll Modal State
   const [showAddRoll, setShowAddRoll] = useState(false);
   const [rollNumber, setRollNumber] = useState('THN-LN-412');
+  const [rollCustomBarcode, setRollCustomBarcode] = useState('');
   const [fabricType, setFabricType] = useState('Pure 80 Lea Linen Shirting');
   const [widthInches, setWidthInches] = useState(58);
   const [gsm, setGsm] = useState(165);
@@ -111,10 +116,11 @@ export const DualInventoryView: React.FC = () => {
   const handleSaveReadymade = () => {
     if (!rmName.trim()) return;
     const prodId = uid('prod');
+    const baseBarcode = rmCustomBarcode.trim() || generateBarcode('8901');
     const newProd = {
       id: prodId,
       sku: rmSku.trim(),
-      barcode: generateBarcode('8901'),
+      barcode: baseBarcode,
       name: rmName.trim(),
       category: 'readymade' as const,
       unitType: 'PCS' as const,
@@ -134,27 +140,32 @@ export const DualInventoryView: React.FC = () => {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const vars = sizes.map((sz) => ({
+    const vars = sizes.map((sz, idx) => ({
       id: uid('var'),
       productId: prodId,
       size: sz,
       color: rmColor.trim() || 'Standard',
-      barcode: generateBarcode('89010'),
+      barcode:
+        rmCustomBarcode.trim() && idx === 0
+          ? rmCustomBarcode.trim()
+          : generateBarcode('89010'),
       stockQty: rmQtyPerSize,
       reorderLevel: 5,
     }));
     addProductWithVariants(newProd, vars);
     setRmName('');
+    setRmCustomBarcode('');
     setShowAddReadymade(false);
   };
 
   const handleSaveFabricRoll = () => {
     if (!fabricType.trim() || !rollNumber.trim()) return;
     const prodId = uid('prod');
+    const customCode = rollCustomBarcode.trim() || generateBarcode('89020');
     const newProd = {
       id: prodId,
       sku: `FB-${rollNumber.trim()}`,
-      barcode: generateBarcode('8902'),
+      barcode: customCode,
       name: fabricType.trim(),
       category: 'fabric' as const,
       unitType: 'MTR' as const,
@@ -175,7 +186,7 @@ export const DualInventoryView: React.FC = () => {
       id: uid('roll'),
       productId: prodId,
       rollNumber: rollNumber.trim(),
-      barcode: generateBarcode('89020'),
+      barcode: customCode,
       fabricType: fabricType.trim(),
       widthInches,
       gsm,
@@ -188,6 +199,7 @@ export const DualInventoryView: React.FC = () => {
       createdAt: new Date().toISOString(),
       lastSoldAt: new Date().toISOString(),
     });
+    setRollCustomBarcode('');
     setShowAddRoll(false);
   };
 
@@ -1100,6 +1112,31 @@ export const DualInventoryView: React.FC = () => {
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5"
               />
             </div>
+
+            {/* Scan / Enter Existing Manufacturer Barcode or Auto-Generate */}
+            <div>
+              <label className="block text-slate-600 mb-1">
+                Scan Manufacturer Barcode (Mobile Cam / Gun) or Leave Blank to Auto-Generate
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={rmCustomBarcode}
+                  onChange={(e) => setRmCustomBarcode(e.target.value)}
+                  placeholder="Scan barcode or leave blank..."
+                  className="flex-1 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setScannerTarget('readymade')}
+                  className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-white font-semibold cursor-pointer shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Mobile Scan</span>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-slate-600 mb-1">SKU Code</label>
@@ -1205,6 +1242,30 @@ export const DualInventoryView: React.FC = () => {
             <h3 className="text-sm font-semibold text-slate-900">
               Inward New Fabric Roll / Thaan (MTR)
             </h3>
+
+            <div>
+              <label className="block text-slate-600 mb-1">
+                Scan Mill Roll Barcode (Mobile Cam / Gun) or Auto-Generate
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={rollCustomBarcode}
+                  onChange={(e) => setRollCustomBarcode(e.target.value)}
+                  placeholder="Scan roll barcode or leave blank..."
+                  className="flex-1 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setScannerTarget('fabric')}
+                  className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-white font-semibold cursor-pointer shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Mobile Scan</span>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-slate-600 mb-1">Roll / Thaan Number</label>
@@ -1303,6 +1364,22 @@ export const DualInventoryView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Live Mobile Camera Barcode Scanner for Inventory & Stock Audit */}
+      <MobileCameraScannerModal
+        open={scannerTarget !== null}
+        onClose={() => setScannerTarget(null)}
+        title="Inventory Mobile Camera & Laser Barcode Scanner"
+        onDetected={(code) => {
+          if (scannerTarget === 'readymade') {
+            setRmCustomBarcode(code);
+          } else if (scannerTarget === 'fabric') {
+            setRollCustomBarcode(code);
+          } else if (scannerTarget === 'audit') {
+            setAuditScanInput(code);
+          }
+        }}
+      />
     </div>
   );
 };

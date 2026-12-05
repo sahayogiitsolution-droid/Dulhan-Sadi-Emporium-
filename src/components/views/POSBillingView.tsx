@@ -35,6 +35,7 @@ import {
 } from '../../utils/format';
 import { InvoicePrintModal } from '../shared/InvoicePrintModal';
 import { UpiQrSvg } from '../shared/BarcodeSVG';
+import { MobileCameraScannerModal } from '../shared/MobileCameraScannerModal';
 
 export const POSBillingView: React.FC = () => {
   const {
@@ -1139,64 +1140,26 @@ export const POSBillingView: React.FC = () => {
         </div>
       )}
 
-      {/* Simulated Camera Barcode Scanner Modal */}
-      {showCameraScanner && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Camera Barcode Scanner</h3>
-              <button
-                type="button"
-                onClick={() => setShowCameraScanner(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="mt-3 rounded-md bg-slate-900 p-4 text-center text-white">
-              <p className="text-xs text-slate-300">Optical Laser Reticle Active — Tap any tag below to simulate instant scan</p>
-              <div className="my-3 h-0.5 bg-red-500 w-3/4 mx-auto" />
-            </div>
-            <div className="mt-3 space-y-1.5 max-h-56 overflow-y-auto">
-              {state.variants.slice(0, 4).map((v) => {
-                const p = state.products.find((pr) => pr.id === v.productId);
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => {
-                      handleBarcodeLookup(v.barcode);
-                      setShowCameraScanner(false);
-                    }}
-                    className="w-full text-left rounded border border-slate-200 px-3 py-2 text-xs hover:bg-slate-50 flex justify-between items-center cursor-pointer"
-                  >
-                    <span>
-                      {p?.name} ({v.size} · {v.color})
-                    </span>
-                    <span className="font-mono text-slate-600">{v.barcode}</span>
-                  </button>
-                );
-              })}
-              {state.fabricRolls.slice(0, 3).map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    handleBarcodeLookup(r.barcode);
-                    setShowCameraScanner(false);
-                  }}
-                  className="w-full text-left rounded border border-slate-200 px-3 py-2 text-xs hover:bg-slate-50 flex justify-between items-center cursor-pointer"
-                >
-                  <span>
-                    {r.fabricType} ({r.rollNumber})
-                  </span>
-                  <span className="font-mono text-slate-600">{r.barcode}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Live Mobile Camera & Laser Barcode Scanner Modal */}
+      <MobileCameraScannerModal
+        open={showCameraScanner}
+        onClose={() => setShowCameraScanner(false)}
+        onDetected={(code) => handleBarcodeLookup(code)}
+        title="POS Mobile Camera & Laser Gun Scanner"
+        quickDemoTags={[
+          ...state.variants.slice(0, 4).map((v) => {
+            const p = state.products.find((pr) => pr.id === v.productId);
+            return {
+              label: `${p?.name || 'Garment'} (${v.size} · ${v.color})`,
+              barcode: v.barcode,
+            };
+          }),
+          ...state.fabricRolls.slice(0, 3).map((r) => ({
+            label: `${r.fabricType} (${r.rollNumber})`,
+            barcode: r.barcode,
+          })),
+        ]}
+      />
 
       {/* Quick Customer Modal */}
       {showQuickCustomerModal && (

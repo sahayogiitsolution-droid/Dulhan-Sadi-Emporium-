@@ -42,6 +42,20 @@ export interface MembershipTier {
   benefits: string;
 }
 
+export type ERPModuleKey =
+  | 'dashboard'
+  | 'storefront'
+  | 'pos'
+  | 'inventory'
+  | 'purchase-grn'
+  | 'alterations'
+  | 'customers'
+  | 'hr'
+  | 'reports'
+  | 'collections';
+
+export type TenantModuleToggles = Record<ERPModuleKey, boolean>;
+
 export interface TenantConfig {
   id: string;
   shopName: string;
@@ -64,15 +78,22 @@ export interface TenantConfig {
   // SaaS Super Admin Metadata
   ownerName: string;
   ownerEmail: string;
-  plan: 'Starter Monthly' | 'Growth Monthly' | 'Enterprise Yearly';
-  billingCycle: 'Monthly' | 'Yearly';
+  ownerPin?: string; // 6-digit Owner PIN
+  plan: string;
+  billingCycle: 'Monthly' | 'Yearly' | 'One-Time';
   monthlyPrice: number;
-  status: 'active' | 'trial' | 'suspended';
+  customPlanPrice?: number;
+  status: 'active' | 'trial' | 'hold' | 'suspended';
   renewalDate: string;
   activeBranchesCount: number;
+  maxStaffLimit?: number;
+  enabledModules?: TenantModuleToggles;
+  superAdminNotice?: string;
+  statusReason?: string;
   storefrontConfig: {
     heroTitle: string;
     heroSubtitle: string;
+    bannerImageUrl?: string;
     accentTheme: 'indigo' | 'emerald' | 'amber' | 'rose' | 'violet';
     bannerAnnouncement: string;
     perProductOffers: Record<string, string>;
@@ -441,6 +462,7 @@ export interface SyncQueueItem {
 
 export interface ERPState {
   activeTenantId: string;
+  superAdminPin?: string;
   tenants: TenantConfig[];
   branches: Branch[];
   employees: Employee[];
