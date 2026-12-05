@@ -1,0 +1,6 @@
+{
+  "name": "VastraLoom ERP",
+  "description": "Garments & Textile Retail SaaS PWA ERP for Readymade Apparel, Per-Meter Fabric Rolls, POS Billing, Alterations, Attendance & Payroll.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
