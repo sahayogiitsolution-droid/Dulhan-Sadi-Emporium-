@@ -53,7 +53,6 @@ interface ERPContextValue {
   notify: (message: string, type?: 'success' | 'info' | 'error') => void;
   hasPermission: (perm: PermissionKey) => boolean;
   switchSessionByPin: (pin: string) => { ok: boolean; error?: string };
-  switchToSuperAdmin: () => void;
   switchRoleDirect: (role: ActiveSessionRole) => void;
   switchTenant: (tenantId: string) => void;
   updateTenantConfig: (patch: Partial<TenantConfig>) => void;
@@ -227,16 +226,6 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const switchSessionByPin = (pin: string): { ok: boolean; error?: string } => {
-    if (pin === '9999') {
-      setSession({
-        employeeId: null,
-        name: 'SaaS Super Admin',
-        role: 'Super Admin',
-        branchId: state.branches[0]?.id || 'br-main',
-      });
-      notify('Switched session to Super Admin', 'info');
-      return { ok: true };
-    }
     const emp = state.employees.find((e) => e.pin === pin && e.active);
     if (!emp) {
       return { ok: false, error: 'Invalid or inactive 4-digit Staff PIN' };
@@ -251,21 +240,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const switchToSuperAdmin = () => {
-    setSession({
-      employeeId: null,
-      name: 'SaaS Super Admin',
-      role: 'Super Admin',
-      branchId: state.branches[0]?.id || 'br-main',
-    });
-    notify('Switched to Super Admin control panel', 'info');
-  };
-
   const switchRoleDirect = (role: ActiveSessionRole) => {
-    if (role === 'Super Admin') {
-      switchToSuperAdmin();
-      return;
-    }
     const matched = state.employees.find((e) => e.role === role && e.active) || state.employees[0];
     if (matched) {
       setSession({
@@ -976,7 +951,6 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notify,
         hasPermission,
         switchSessionByPin,
-        switchToSuperAdmin,
         switchRoleDirect,
         switchTenant,
         updateTenantConfig,

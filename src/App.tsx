@@ -70,7 +70,13 @@ const ERPShell: React.FC = () => {
     switchTenant,
   } = useERP();
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('portal') === 'erp' || params.get('admin') === 'true') {
+      return 'dashboard';
+    }
+    return 'storefront';
+  });
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -139,21 +145,6 @@ const ERPShell: React.FC = () => {
             </div>
           </div>
 
-          {/* Multi-Tenant Shop Selector */}
-          <div className="mt-3">
-            <select
-              aria-label="Switch active tenant shop"
-              value={activeTenant.id}
-              onChange={(e) => switchTenant(e.target.value)}
-              className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
-            >
-              {state.tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.shopName} ({t.plan.split(' ')[0]})
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
 
         {/* Navigation Links */}

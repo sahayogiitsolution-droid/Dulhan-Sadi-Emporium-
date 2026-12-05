@@ -11,7 +11,7 @@ interface CustomerStorefrontViewProps {
   onNavigate?: (tab: string) => void;
 }
 
-export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = () => {
+export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({ onNavigate }) => {
   const { state, activeTenant, completeInvoice, addProductWithVariants, updateTenantConfig, updateProductImage, notify } = useERP();
 
   const storefrontCfg = activeTenant.storefrontConfig || {
@@ -1117,6 +1117,17 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = () 
           </div>
         );
       })()}
+      {/* Staff / Merchant ERP Login Footer Link */}
+      <div className="mt-16 pt-6 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <p>© 2026 {activeTenant.shopName}. All rights reserved. Powered by VastraLoom ERP.</p>
+        <button
+          type="button"
+          onClick={() => onNavigate?.('dashboard')}
+          className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+        >
+          <span>Merchant ERP / Staff Portal Login</span>
+        </button>
+      </div>
     </div>
   );
 };
