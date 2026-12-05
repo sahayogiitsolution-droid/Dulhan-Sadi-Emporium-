@@ -71,7 +71,9 @@ export async function onRequestOptions() {
 }
 
 export async function onRequestGet(context) {
-  const { env } = context;
+  const { request, env } = context;
+  const url = new URL(request.url);
+  const mode = url.searchParams.get('mode');
   const d1 = env?.DB || env?.ERP_DB;
   const kv = env?.ERP_KV || env?.KV;
 
@@ -79,6 +81,23 @@ export async function onRequestGet(context) {
     // 1. Prefer Cloudflare D1 SQL Database if bound
     if (d1 && typeof d1.prepare === 'function') {
       await ensureD1Table(d1);
+      if (mode === 'meta') {
+        const metaRow = await d1
+          .prepare('SELECT version, updated_at, device_id FROM erp_sync_store WHERE id = ?1')
+          .bind('main')
+          .first();
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            engine: 'Cloudflare-D1',
+            version: metaRow ? Number(metaRow.version) || 1 : 0,
+            updatedAt: metaRow ? metaRow.updated_at : null,
+            deviceId: metaRow ? metaRow.device_id : null,
+          }),
+          { status: 200, headers: JSON_HEADERS }
+        );
+      }
+
       const row = await d1
         .prepare(
           'SELECT version, updated_at, device_id, state_json FROM erp_sync_store WHERE id = ?1'
@@ -106,6 +125,18 @@ export async function onRequestGet(context) {
       const raw = await kv.get('erp_state_main');
       if (raw) {
         const parsed = JSON.parse(raw);
+        if (mode === 'meta') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              engine: 'Cloudflare-KV',
+              version: parsed.version || 1,
+              updatedAt: parsed.updatedAt,
+              deviceId: parsed.deviceId,
+            }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
         return new Response(
           JSON.stringify({
             ok: true,
@@ -127,6 +158,18 @@ export async function onRequestGet(context) {
       edgeCached.state &&
       (!edgeMemoryStore.version || Number(edgeCached.version) >= Number(edgeMemoryStore.version))
     ) {
+      if (mode === 'meta') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            engine: 'Cloudflare-Edge-Cache',
+            version: Number(edgeCached.version) || 1,
+            updatedAt: edgeCached.updatedAt,
+            deviceId: edgeCached.deviceId,
+          }),
+          { status: 200, headers: JSON_HEADERS }
+        );
+      }
       return new Response(
         JSON.stringify({
           ok: true,
@@ -142,6 +185,18 @@ export async function onRequestGet(context) {
 
     // 4. Fallback to Isolate Memory Store
     if (edgeMemoryStore.stateJson) {
+      if (mode === 'meta') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            engine: 'Cloudflare-Edge',
+            version: edgeMemoryStore.version,
+            updatedAt: edgeMemoryStore.updatedAt,
+            deviceId: edgeMemoryStore.deviceId,
+          }),
+          { status: 200, headers: JSON_HEADERS }
+        );
+      }
       return new Response(
         JSON.stringify({
           ok: true,

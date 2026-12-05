@@ -121,6 +121,7 @@ export default defineConfig(() => {
                 if (fs.existsSync(syncFilePath)) {
                   const raw = fs.readFileSync(syncFilePath, 'utf-8');
                   const parsed = JSON.parse(raw);
+                  const isMeta = req.url?.includes('mode=meta');
                   res.statusCode = 200;
                   res.end(
                     JSON.stringify({
@@ -129,7 +130,7 @@ export default defineConfig(() => {
                       version: parsed.version || 1,
                       updatedAt: parsed.updatedAt || null,
                       deviceId: parsed.deviceId || null,
-                      state: parsed.state || null,
+                      ...(isMeta ? {} : { state: parsed.state || null }),
                     })
                   );
                   return;

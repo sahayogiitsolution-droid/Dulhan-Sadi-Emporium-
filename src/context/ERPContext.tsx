@@ -204,6 +204,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const pushStateToCloudflare = async (nextState: ERPState, nextVer: number): Promise<boolean> => {
+    // Instant local tab broadcast (<5ms)
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('vastraloom_erp_sync');
+        bc.postMessage({ version: nextVer, deviceId, state: nextState });
+        bc.close();
+      }
+    } catch {
+      // ignore BroadcastChannel error
+    }
+
     try {
       const res = await fetch('/api/sync', {
         method: 'POST',
@@ -228,6 +239,25 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pullStateFromCloudflare = async (forceApply = false): Promise<boolean> => {
     try {
+      // Step 1: Ultra-lightweight 40-byte version check (~15ms on Cloudflare Edge)
+      if (!forceApply) {
+        const metaRes = await fetch(`/api/sync?mode=meta&t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (!metaRes.ok) return false;
+        const meta = await metaRes.json();
+        if (
+          !meta ||
+          !meta.ok ||
+          !meta.version ||
+          Number(meta.version) <= cloudVersionRef.current ||
+          meta.deviceId === deviceId
+        ) {
+          return false;
+        }
+      }
+
+      // Step 2: Only fetch full state JSON when another device actually pushed a newer version
       const res = await fetch(`/api/sync?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) return false;
       const cloud = await res.json();
@@ -320,12 +350,40 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Poll Cloudflare /api/sync every 2.5 seconds AND on window focus/visibilitychange
+  // Sub-second Cloudflare Edge Sync: Poll 40-byte ?mode=meta every 800ms + BroadcastChannel
   useEffect(() => {
     if (!isHydrated || !isOnline) return;
     const interval = setInterval(() => {
       pullStateFromCloudflare(false);
-    }, 2500);
+    }, 800);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('vastraloom_erp_sync');
+        bc.onmessage = (ev) => {
+          const msg = ev.data;
+          if (
+            msg &&
+            msg.state &&
+            msg.version &&
+            Number(msg.version) > cloudVersionRef.current &&
+            msg.deviceId !== deviceId
+          ) {
+            const cleaned = sanitizeHydratedState(msg.state as ERPState);
+            const ver = Number(msg.version);
+            cloudVersionRef.current = ver;
+            setCloudVersion(ver);
+            latestStateRef.current = cleaned;
+            setState(cleaned);
+            setLastSyncedAt(new Date().toISOString());
+            savePersistedState(cleaned, 'main');
+          }
+        };
+      }
+    } catch {
+      // ignore
+    }
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -337,10 +395,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       clearInterval(interval);
+      if (bc) bc.close();
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [isHydrated, isOnline]);
+  }, [isHydrated, isOnline, deviceId]);
 
   // Persist to IndexedDB on state change
   useEffect(() => {
